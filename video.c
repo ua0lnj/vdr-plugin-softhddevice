@@ -7362,7 +7362,7 @@ static void VaapiDisplayFrame(void)
 #endif
 	    }
 	    //start audio if no video in stream
-	    if (i == 0 && decoder->PTS == AV_NOPTS_VALUE
+	    if (i == 0 && decoder->PTS == AV_NOPTS_VALUE && AudioGetClock() != AV_NOPTS_VALUE && !AudioRunning
 		&& decoder->StartCounter > VideoSoftStartFrames && VideoSoftStartSync > 1) {
 		AudioRunning = 1;
 		AudioStarted = 1;
@@ -11957,7 +11957,7 @@ skip_query:
 #endif
 	    }
 	    //start audio if no video in stream
-	    if (i == 0 && decoder->PTS == AV_NOPTS_VALUE
+	    if (i == 0 && decoder->PTS == AV_NOPTS_VALUE && AudioGetClock() != AV_NOPTS_VALUE && !AudioRunning
 		&& decoder->StartCounter > VideoSoftStartFrames && VideoSoftStartSync > 1) {
 		AudioRunning = 1;
 		AudioStarted = 1;
@@ -14899,7 +14899,7 @@ static void CuvidDisplayFrame(void)
 #endif
 	    }
 	    //start audio if no video in stream
-	    if (i == 0 && decoder->PTS == AV_NOPTS_VALUE
+	    if (i == 0 && decoder->PTS == AV_NOPTS_VALUE && AudioGetClock() != AV_NOPTS_VALUE && !AudioRunning
 		&& decoder->StartCounter > VideoSoftStartFrames && VideoSoftStartSync > 1) {
 		AudioRunning = 1;
 		AudioStarted = 1;
@@ -17602,7 +17602,7 @@ static void NVdecDisplayFrame(void)
 #endif
 	    }
 	    //start audio if no video in stream
-	    if (i == 0 && decoder->PTS == AV_NOPTS_VALUE && !AudioRunning
+	    if (i == 0 && decoder->PTS == AV_NOPTS_VALUE && AudioGetClock() != AV_NOPTS_VALUE && !AudioRunning
 		&& decoder->StartCounter > VideoSoftStartFrames && VideoSoftStartSync > 1) {
 		AudioRunning = 1;
 		AudioStarted = 1;
@@ -20000,7 +20000,7 @@ static void CpuDisplayFrame(void)
 #endif
 	    }
 	    //start audio if no video in stream
-	    if (i == 0 && decoder->PTS == AV_NOPTS_VALUE
+	    if (i == 0 && decoder->PTS == AV_NOPTS_VALUE && AudioGetClock() != AV_NOPTS_VALUE && !AudioRunning
 		&& decoder->StartCounter > VideoSoftStartFrames && VideoSoftStartSync > 1) {
 		AudioRunning = 1;
 		AudioStarted = 1;
