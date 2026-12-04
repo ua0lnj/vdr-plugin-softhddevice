@@ -2878,8 +2878,6 @@ static void VaapiInitSurfaceFlags(VaapiDecoder * decoder)
 	    default:
 		break;
 	}
-        if (decoder->SurfaceDeintTable[i] > decoder->MaxSupportedDeinterlacer)
-            Error("Selected deinterlacer for resolution %d is not supported by HW\n", i);
 
     }
     if (decoder->vpp_denoise_buf) {
@@ -3161,12 +3159,14 @@ static void VaapiCleanup(VaapiDecoder * decoder)
 	}
     }
 #endif
-    if (vaDestroyContext(VaDisplay, decoder->vpp_ctx) != VA_STATUS_SUCCESS) {
+    if (decoder->vpp_ctx != VA_INVALID_ID
+	&& vaDestroyContext(VaDisplay, decoder->vpp_ctx) != VA_STATUS_SUCCESS) {
         Error(_("video/vaapi: can't destroy postproc context!\n"));
     }
     decoder->vpp_ctx = VA_INVALID_ID;
 
-    if (vaDestroyConfig(VaDisplay, decoder->VppConfig) != VA_STATUS_SUCCESS) {
+    if (decoder->VppConfig != VA_INVALID_ID
+	&& vaDestroyConfig(VaDisplay, decoder->VppConfig) != VA_STATUS_SUCCESS) {
         Error(_("video/vaapi: can't destroy config!\n"));
     }
     decoder->VppConfig = VA_INVALID_ID;
@@ -3179,6 +3179,28 @@ static void VaapiCleanup(VaapiDecoder * decoder)
     if (decoder->DeintImages[0].image_id != VA_INVALID_ID) {
 	VaapiDestroyDeinterlaceImages(decoder);
     }
+
+#if defined USE_GLX && !defined VAAPI_NO_GLX
+    if (decoder->GlxSurfaces[0]) {
+	if (vaDestroySurfaceGLX(VaDisplay, decoder->GlxSurfaces[0])
+	    != VA_STATUS_SUCCESS) {
+	    Error(_("video/vaapi: can't destroy glx surface!\n"));
+	}
+	decoder->GlxSurfaces[0] = NULL;
+    }
+    if (decoder->GlxSurfaces[1]) {
+	if (vaDestroySurfaceGLX(VaDisplay, decoder->GlxSurfaces[1])
+	    != VA_STATUS_SUCCESS) {
+	    Error(_("video/vaapi: can't destroy glx surface!\n"));
+	}
+	decoder->GlxSurfaces[1] = NULL;
+    }
+#endif
+#if defined USE_GLX || defined USE_EGL
+    if (decoder->GlTextures[0]) {
+	glDeleteTextures(2, decoder->GlTextures);
+    }
+#endif
 
     decoder->SurfaceRead = 0;
     decoder->SurfaceWrite = 0;
@@ -3229,29 +3251,6 @@ static void VaapiDelHwDecoder(VaapiDecoder * decoder)
 	    != VA_STATUS_SUCCESS) {
 	    Error(_("video/vaapi: can't destroy a surface\n"));
 	}
-    }
-    if (!VaapiDecoders[0]) {
-#if defined USE_GLX && !defined VAAPI_NO_GLX
-    if (decoder->GlxSurfaces[0]) {
-	if (vaDestroySurfaceGLX(VaDisplay, decoder->GlxSurfaces[0])
-	    != VA_STATUS_SUCCESS) {
-	    Error(_("video/vaapi: can't destroy glx surface!\n"));
-	}
-	decoder->GlxSurfaces[0] = NULL;
-    }
-    if (decoder->GlxSurfaces[1]) {
-	if (vaDestroySurfaceGLX(VaDisplay, decoder->GlxSurfaces[1])
-	    != VA_STATUS_SUCCESS) {
-	    Error(_("video/vaapi: can't destroy glx surface!\n"));
-	}
-	decoder->GlxSurfaces[1] = NULL;
-    }
-#endif
-#if defined USE_GLX || defined USE_EGL
-    if (decoder->GlTextures[0]) {
-	glDeleteTextures(2, decoder->GlTextures);
-    }
-#endif
     }
     VaapiPrintFrames(decoder);
 
@@ -4740,6 +4739,12 @@ static void VaapiSetupVideoProcessing(VaapiDecoder * decoder)
 	}
 	VaapiInitSurfaceFlags(decoder);
     }
+    // the supported deinterlacers are known only now
+    for (u = 0; u < (unsigned)VideoResolutionMax; ++u) {
+	if (decoder->SurfaceDeintTable[u] > decoder->MaxSupportedDeinterlacer) {
+	    Error("Selected deinterlacer for resolution %d is not supported by HW\n", (int)u);
+	}
+    }
     //
     //	query pipeline caps
     //
@@ -5424,8 +5429,14 @@ static void VaapiPutSurfaceEGL(VaapiDecoder * decoder, VASurfaceID surface,
             GlEGLImageTargetTexture2DOES(GL_TEXTURE_2D, decoder->EglImages[i]);
             EglCheck();
         } else {
-            for (int i = 0;  i < (int)prime.num_objects;  ++i) {
-                close(prime.objects[i].fd);
+            // the image of a previous layer holds the surface buffer -> destroy it, else
+            //  the buffer leaks with each failed frame (fe. HEVC on Intel HD 4000)
+            for (int j = 0;  j < i;  ++j) {
+                EglDestroyImageKHR(EglDisplay, decoder->EglImages[j]);
+                decoder->EglImages[j] = NULL;
+            }
+            for (int j = 0;  j < (int)prime.num_objects;  ++j) {
+                close(prime.objects[j].fd);
             }
             Error(_("video/egl: eglCreateImageKHR failed\n"));
             return;
@@ -5445,29 +5456,33 @@ static void VaapiPutSurfaceEGL(VaapiDecoder * decoder, VASurfaceID surface,
 
     if (gl_prog == 0)
         gl_prog = sc_generate(gl_prog, decoder->ColorSpace);    // generate shader programm
-    if (!gl_prog) return;
 
-    glUseProgram(gl_prog);
-    texLoc = glGetUniformLocation(gl_prog, "texture0");
-    glUniform1i(texLoc, 0);
-    texLoc = glGetUniformLocation(gl_prog, "texture1");
-    glUniform1i(texLoc, 1);
+    if (gl_prog) {      // without shader skip rendering only, the images and fds are released below
 
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D,decoder->GlTextures[0]);
-    glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D,decoder->GlTextures[1]);
+        glUseProgram(gl_prog);
+        texLoc = glGetUniformLocation(gl_prog, "texture0");
+        glUniform1i(texLoc, 0);
+        texLoc = glGetUniformLocation(gl_prog, "texture1");
+        glUniform1i(texLoc, 1);
 
-    render_pass_quad(0, xcropf, ycropf);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D,decoder->GlTextures[0]);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D,decoder->GlTextures[1]);
 
-    glUseProgram(0);
+        render_pass_quad(0, xcropf, ycropf);
+
+        glUseProgram(0);
+    }
 
     for (int i = 0;  i < 2;  ++i) {
         EglDestroyImageKHR(EglDisplay, decoder->EglImages[i]);
         EglCheck();
         decoder->EglImages[i] = NULL;
-        if(prime.objects[i].fd)
-            close(prime.objects[i].fd);
+    }
+    // only the first prime.num_objects fds are valid, the others are uninitialized
+    for (int i = 0;  i < (int)prime.num_objects;  ++i) {
+        close(prime.objects[i].fd);
     }
     glBindTexture(GL_TEXTURE_2D, 0);
 #endif

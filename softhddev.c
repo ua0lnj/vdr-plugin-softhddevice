@@ -3181,7 +3181,7 @@ void StillPicture(const uint8_t * data, int size)
 	// FIXME: should detect codec, see PlayVideo
 	Error(_("[softhddev] no codec known for still picture\n"));
     }
-
+#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(61,11,100)
     // HEVC: ffmpeg drops the repeated CRA picture (duplicate POC) and a CRA
     // after an end of sequence discards the prior pictures, so the still
     // picture never leaves the DPB. Sent as BLA (same slice header syntax)
@@ -3197,7 +3197,7 @@ void StillPicture(const uint8_t * data, int size)
 	}
 	data = bla;
     }
-
+#endif
     // FIXME: can check video backend, if a frame was produced.
     // output for max reference frames
 #ifdef STILL_DEBUG
@@ -3440,6 +3440,7 @@ const char *CommandLineHelp(void)
 	"  -w workaround\tenable/disable workarounds\n"
 	"\tno-hw-decoder\t\tdisable hw decoder, use software decoder only\n"
 	"\tno-mpeg-hw-decoder\tdisable hw decoder for mpeg only\n"
+	"\tno-hevc-decoder\t\tdisable hevc decoding, hevc streams are not shown\n"
 	"\tstill-hw-decoder\tenable hardware decoder for still-pictures\n"
 	"\tstill-h264-hw-decoder\tenable h264 hw decoder for still-pictures\n"
 	"\talsa-driver-broken\tdisable broken alsa driver message\n"
@@ -3470,7 +3471,8 @@ int ProcessArgs(int argc, char *const argv[])
     }
 #endif
 
-    LogLevel = SysLogLevel; // default is the global log level
+    int still_decoder = 0;		// 1: still-hw-decoder, 2: still-h264-hw-decoder
+    LogLevel = SysLogLevel;		// default is the global log level
 
     for (;;) {
 	switch (getopt(argc, argv, "-a:c:d:fg:l:p:sv:w:xDNX:")) {
@@ -3523,15 +3525,12 @@ int ProcessArgs(int argc, char *const argv[])
 		    VideoHardwareDecoder = HWOff;
 		} else if (!strcasecmp("no-mpeg-hw-decoder", optarg)) {
 		    VideoHardwareDecoder = HWmpeg2Off;
-		    if (ConfigStillDecoder) {
-			ConfigStillDecoder = HWmpeg2Off;
-		    }
 		} else if (!strcasecmp("no-hevc-decoder", optarg)) {
 		    VideoHardwareDecoder = HWhevcOff;
 		} else if (!strcasecmp("still-hw-decoder", optarg)) {
-		    ConfigStillDecoder = VideoHardwareDecoder ? VideoHardwareDecoder : HWOn;
+		    still_decoder = 1;
 		} else if (!strcasecmp("still-h264-hw-decoder", optarg)) {
-		    ConfigStillDecoder = VideoHardwareDecoder ? VideoHardwareDecoder : HWmpeg2Off;
+		    still_decoder = 2;
 		} else if (!strcasecmp("alsa-driver-broken", optarg)) {
 		    AudioAlsaDriverBroken = 1;
 		} else if (!strcasecmp("alsa-no-close-open", optarg)) {
@@ -3564,6 +3563,13 @@ int ProcessArgs(int argc, char *const argv[])
 		return 0;
 	}
 	break;
+    }
+    // the still picture decoder follows the hw decoder workarounds,
+    // independent of the order of the -w options
+    if (still_decoder == 1) {
+	ConfigStillDecoder = VideoHardwareDecoder ? VideoHardwareDecoder : HWOn;
+    } else if (still_decoder == 2) {
+	ConfigStillDecoder = VideoHardwareDecoder ? VideoHardwareDecoder : HWmpeg2Off;
     }
     while (optind < argc) {
 	fprintf(stderr, _("Unhandled argument '%s'\n"), argv[optind++]);
