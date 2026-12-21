@@ -537,6 +537,12 @@ static char VideoSurfaceModesChanged;	///< flag surface modes changed
 static uint32_t VideoBackground;	///< video background color
 static char VideoStudioLevels;		///< flag use studio levels
 
+    /// Default color balance (values above the driver maximum select the driver default).
+static int VideoBrightness = 0;
+static int VideoContrast = 1000;
+static int VideoSaturation = 1000;
+static int VideoHue = 0;
+
     /// Default skin tone enhancement mode.
 static int VideoSkinToneEnhancement = 0;
 
@@ -2814,6 +2820,34 @@ static inline void VaapiNormalizeConfig(VideoConfigValues * config, float valueM
 }
 
 ///
+///	Vaapi helper to set various video params (brightness, contrast etc.)
+///
+///	@param buf	Pointer to value to set
+///	@param Index	which part of the buffer to touch
+///	@param value	new value to set
+///	@return 	status whether successful
+///
+static VAStatus VaapiVideoSetColorbalance(VABufferID* buf, int Index, float value)
+{
+   VAStatus va_status;
+   VAProcFilterParameterBufferColorBalance *cbal_param;
+
+   if (!buf || Index < 0)
+	return VA_STATUS_ERROR_INVALID_PARAMETER;
+
+   va_status = vaMapBuffer(VaDisplay, *buf, (void**)&cbal_param);
+   if (va_status != VA_STATUS_SUCCESS)
+       return va_status;
+
+   /* Assuming here that the type is set before and does not need to be modified */
+   cbal_param[Index].value = value;
+
+   vaUnmapBuffer(VaDisplay, *buf);
+
+   return va_status;
+}
+
+///
 ///	Initialize surface flags.
 ///
 ///	@param decoder	video hardware decoder
@@ -2907,6 +2941,19 @@ static void VaapiInitSurfaceFlags(VaapiDecoder * decoder)
             stde_param->value = VideoSkinToneEnhancement * VaapiConfigStde.scale;
             vaUnmapBuffer(VaDisplay, *decoder->vpp_stde_buf);
         }
+    }
+    if (decoder->vpp_cbal_buf) {
+	VaapiVideoSetColorbalance(decoder->vpp_cbal_buf, decoder->vpp_brightness_idx,
+				  VideoConfigClamp(&VaapiConfigBrightness, VideoBrightness) *
+				  VaapiConfigBrightness.scale);
+	VaapiVideoSetColorbalance(decoder->vpp_cbal_buf, decoder->vpp_contrast_idx,
+				  VideoConfigClamp(&VaapiConfigContrast, VideoContrast) *
+				  VaapiConfigContrast.scale);
+	VaapiVideoSetColorbalance(decoder->vpp_cbal_buf, decoder->vpp_saturation_idx,
+				  VideoConfigClamp(&VaapiConfigSaturation, VideoSaturation) *
+				  VaapiConfigSaturation.scale);
+	VaapiVideoSetColorbalance(decoder->vpp_cbal_buf, decoder->vpp_hue_idx,
+				  VideoConfigClamp(&VaapiConfigHue, VideoHue) * VaapiConfigHue.scale);
     }
 }
 
@@ -22716,36 +22763,6 @@ void VideoSetBlackPicture(int onoff)
     VideoShowBlackPicture = onoff;
 }
 
-#ifdef USE_VAAPI
-///
-///	Vaapi helper to set various video params (brightness, contrast etc.)
-///
-///	@param buf	Pointer to value to set
-///	@param Index	which part of the buffer to touch
-///	@param value	new value to set
-///	@return 	status whether successful
-///
-static VAStatus VaapiVideoSetColorbalance(VABufferID* buf, int Index, float value)
-{
-   VAStatus va_status;
-   VAProcFilterParameterBufferColorBalance *cbal_param;
-
-   if (!buf || Index < 0)
-	return VA_STATUS_ERROR_INVALID_PARAMETER;
-
-   va_status = vaMapBuffer(VaDisplay, *buf, (void**)&cbal_param);
-   if (va_status != VA_STATUS_SUCCESS)
-       return va_status;
-
-   /* Assuming here that the type is set before and does not need to be modified */
-   cbal_param[Index].value = value;
-
-   vaUnmapBuffer(VaDisplay, *buf);
-
-   return va_status;
-}
-#endif
-
 ///
 ///	Set brightness adjustment.
 ///
@@ -22753,6 +22770,9 @@ static VAStatus VaapiVideoSetColorbalance(VABufferID* buf, int Index, float valu
 ///
 void VideoSetBrightness(int brightness)
 {
+    VideoBrightness = brightness;
+    VideoSurfaceModesChanged = 1;
+
     // FIXME: test to check if working, than make module function
 #ifdef USE_VDPAU
     if (VideoUsedModule == &VdpauModule
@@ -22762,20 +22782,6 @@ void VideoSetBrightness(int brightness)
     ) {
 	VdpauDecoders[0]->Procamp.brightness = VideoConfigClamp(&VdpauConfigBrightness, brightness) *
 					       VdpauConfigBrightness.scale;
-    }
-#endif
-#ifdef USE_VAAPI
-    if (VideoUsedModule == &VaapiModule
-#ifdef USE_GLX
-    || VideoUsedModule == &VaapiGlxModule
-#endif
-#ifdef USE_EGL
-    || VideoUsedModule == &VaapiEglModule
-#endif
-    ) {
-	VaapiVideoSetColorbalance(VaapiDecoders[0]->vpp_cbal_buf, VaapiDecoders[0]->vpp_brightness_idx,
-				  VideoConfigClamp(&VaapiConfigBrightness, brightness) *
-				  VaapiConfigBrightness.scale);
     }
 #endif
 #ifdef USE_CUVID
@@ -22870,6 +22876,9 @@ int VideoGetBrightnessConfig(int *minvalue, int *defvalue, int *maxvalue)
 ///
 void VideoSetContrast(int contrast)
 {
+    VideoContrast = contrast;
+    VideoSurfaceModesChanged = 1;
+
     // FIXME: test to check if working, than make module function
 #ifdef USE_VDPAU
     if (VideoUsedModule == &VdpauModule
@@ -22879,20 +22888,6 @@ void VideoSetContrast(int contrast)
     ) {
 	VdpauDecoders[0]->Procamp.contrast = VideoConfigClamp(&VdpauConfigContrast, contrast) *
 					     VdpauConfigContrast.scale;
-    }
-#endif
-#ifdef USE_VAAPI
-    if (VideoUsedModule == &VaapiModule
-#ifdef USE_GLX
-    || VideoUsedModule == &VaapiGlxModule
-#endif
-#ifdef USE_EGL
-    || VideoUsedModule == &VaapiEglModule
-#endif
-    ) {
-	VaapiVideoSetColorbalance(VaapiDecoders[0]->vpp_cbal_buf, VaapiDecoders[0]->vpp_contrast_idx,
-				  VideoConfigClamp(&VaapiConfigContrast, contrast) *
-				  VaapiConfigContrast.scale);
     }
 #endif
 #ifdef USE_CUVID
@@ -22987,6 +22982,9 @@ int VideoGetContrastConfig(int *minvalue, int *defvalue, int *maxvalue)
 ///
 void VideoSetSaturation(int saturation)
 {
+    VideoSaturation = saturation;
+    VideoSurfaceModesChanged = 1;
+
     // FIXME: test to check if working, than make module function
 #ifdef USE_VDPAU
     if (VideoUsedModule == &VdpauModule
@@ -22996,20 +22994,6 @@ void VideoSetSaturation(int saturation)
     ) {
 	VdpauDecoders[0]->Procamp.saturation = VideoConfigClamp(&VdpauConfigSaturation, saturation) *
 					       VdpauConfigSaturation.scale;
-    }
-#endif
-#ifdef USE_VAAPI
-    if (VideoUsedModule == &VaapiModule
-#ifdef USE_GLX
-    || VideoUsedModule == &VaapiGlxModule
-#endif
-#ifdef USE_EGL
-    || VideoUsedModule == &VaapiEglModule
-#endif
-    ) {
-	VaapiVideoSetColorbalance(VaapiDecoders[0]->vpp_cbal_buf, VaapiDecoders[0]->vpp_saturation_idx,
-				  VideoConfigClamp(&VaapiConfigSaturation, saturation) *
-				  VaapiConfigSaturation.scale);
     }
 #endif
 #ifdef USE_CUVID
@@ -23104,6 +23088,9 @@ int VideoGetSaturationConfig(int *minvalue, int *defvalue, int *maxvalue)
 ///
 void VideoSetHue(int hue)
 {
+    VideoHue = hue;
+    VideoSurfaceModesChanged = 1;
+
     // FIXME: test to check if working, than make module function
 #ifdef USE_VDPAU
     if (VideoUsedModule == &VdpauModule
@@ -23113,19 +23100,6 @@ void VideoSetHue(int hue)
     ) {
 	VdpauDecoders[0]->Procamp.hue = VideoConfigClamp(&VdpauConfigHue, hue) *
 					VdpauConfigHue.scale;
-    }
-#endif
-#ifdef USE_VAAPI
-    if (VideoUsedModule == &VaapiModule
-#ifdef USE_GLX
-    || VideoUsedModule == &VaapiGlxModule
-#endif
-#ifdef USE_EGL
-    || VideoUsedModule == &VaapiEglModule
-#endif
-    ) {
-	VaapiVideoSetColorbalance(VaapiDecoders[0]->vpp_cbal_buf, VaapiDecoders[0]->vpp_hue_idx,
-				  VideoConfigClamp(&VaapiConfigHue, hue) * VaapiConfigHue.scale);
     }
 #endif
 #ifdef USE_CUVID
