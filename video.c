@@ -2904,7 +2904,8 @@ static void VaapiInitSurfaceFlags(VaapiDecoder * decoder)
         VAStatus va_status = vaMapBuffer(VaDisplay, *decoder->vpp_stde_buf, (void**)&stde_param);
         if (va_status == VA_STATUS_SUCCESS) {
             /* Assuming here that the type is set before and does not need to be modified */
-            stde_param->value = VideoSkinToneEnhancement * VaapiConfigStde.scale;
+            stde_param->value = VideoConfigClamp(&VaapiConfigStde, VideoSkinToneEnhancement) *
+                                VaapiConfigStde.scale;
             vaUnmapBuffer(VaDisplay, *decoder->vpp_stde_buf);
         }
     }
@@ -23220,6 +23221,9 @@ int VideoGetHueConfig(int *minvalue, int *defvalue, int *maxvalue)
 ///
 void VideoSetSkinToneEnhancement(int stde)
 {
+    // the setup is read before the module is started, keep the value for it
+    VideoSkinToneEnhancement = stde;
+
     // FIXME: test to check if working, than make module function
 #ifdef USE_VDPAU
     if (VideoUsedModule == &VdpauModule
