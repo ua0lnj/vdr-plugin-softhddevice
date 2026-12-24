@@ -610,6 +610,10 @@ extern int IsReplay(void);
 #ifdef USE_VIDEO_THREAD
 
 static pthread_t VideoThread;		///< video decode thread
+static volatile char VideoReady;		///< flag VideoInit is done
+
+    /// only one caller starts the video thread
+static pthread_mutex_t VideoStartMutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t VideoWakeupCond;	///< wakeup condition variable
 static pthread_mutex_t VideoMutex;	///< video condition mutex
 static pthread_mutex_t VideoLockMutex;	///< video lock mutex
@@ -21627,12 +21631,18 @@ static void VideoThreadExit(void)
 ///
 void VideoDisplayWakeup(void)
 {
-    if (!XlibDisplay) {			// not yet started
+    // XlibDisplay is set at the begin of VideoInit, but the thread needs the
+    // contexts that are created later
+    if (!XlibDisplay || !VideoReady) {	// not yet started
 	return;
     }
 
     if (!VideoThread) {			// start video thread, if needed
-	VideoThreadInit();
+	pthread_mutex_lock(&VideoStartMutex);
+	if (VideoReady && !VideoThread) {
+	    VideoThreadInit();
+	}
+	pthread_mutex_unlock(&VideoStartMutex);
     }
 }
 
@@ -24504,6 +24514,9 @@ void VideoInit(const char *display_name)
 	// if no environment variable, use :0.0 as default display name
 	display_name = ":0.0";
     }
+#ifdef USE_VIDEO_THREAD
+    VideoReady = 0;
+#endif
     if (!(XlibDisplay = XOpenDisplay(display_name))) {
 	Error(_("video: Can't connect to X11 server on '%s'\n"), display_name);
 	// FIXME: we need to retry connection
@@ -24632,6 +24645,9 @@ void VideoInit(const char *display_name)
     // has not been called
     //VideoPollEvent();
     //VideoThreadInit();
+#ifdef USE_VIDEO_THREAD
+    VideoReady = 1;			// now the video thread can be started
+#endif
 }
 
 ///
@@ -24649,6 +24665,9 @@ void VideoExit(void)
     X11SuspendScreenSaver(Connection, 0);
 
 #ifdef USE_VIDEO_THREAD
+    pthread_mutex_lock(&VideoStartMutex);
+    VideoReady = 0;			// no new video thread from now on
+    pthread_mutex_unlock(&VideoStartMutex);
     VideoThreadExit();
     // VDPAU cleanup hangs in XLockDisplay every 100 exits
     // XUnlockDisplay(XlibDisplay);
